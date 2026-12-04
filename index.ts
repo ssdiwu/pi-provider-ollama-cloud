@@ -1,5 +1,5 @@
 /**
- * pi-ollama-cloud-direct
+ * pi-provider-ollama-cloud
  *
  * Registers the `ollama-cloud` provider connecting directly to Ollama Cloud
  * (https://ollama.com/v1) without a local Ollama server. Uses OpenAI-compatible
@@ -54,8 +54,8 @@ interface BaselineModel {
   maxTokens: number;
 }
 
-// Verified baseline (see doc/20-能力参考). Serves as the offline first-launch
-// fallback before dynamic discovery completes.
+// Verified baseline (see doc/规格/Ollama-Cloud-接口事实.md). Serves as the offline
+// first-launch fallback before dynamic discovery completes.
 export const BASELINE_MODELS: readonly BaselineModel[] = [
   { id: "glm-5.2", name: "GLM-5.2 (Ollama Cloud)", input: TEXT_ONLY, contextWindow: 1_000_000, maxTokens: 128_000 },
   { id: "kimi-k2.7-code", name: "Kimi K2.7 Code (Ollama Cloud)", input: TEXT_AND_IMAGE, contextWindow: 256_000, maxTokens: 65_536 },
@@ -104,8 +104,26 @@ function apiKeyFromCredential(credential: RefreshModelsContext["credential"]): s
 }
 
 /**
+ * Raised when dynamic discovery could not produce a trustworthy catalog.
+ *
+ * The host persists whatever `fetchModels` returns, so a failure must not be
+ * reported as an empty list: that would overwrite the last good snapshot. The
+ * host catches per-provider refresh errors (`models.js` in pi-ai: each provider
+ * refresh is wrapped in try/catch and recorded in `errors`), which aborts the
+ * refresh before `publish({ persist })` runs and leaves the restored snapshot in
+ * place.
+ */
+export class DiscoveryFailedError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "DiscoveryFailedError";
+  }
+}
+
+/**
  * Fetch tool-capable models from Ollama Cloud. Exported for testing.
- * Returns an empty list on failure so the provider keeps its baseline.
+ * Throws `DiscoveryFailedError` when the catalog cannot be fetched, so the
+ * caller never persists an empty list in place of the last good snapshot.
  */
 export async function discoverModels(
   apiKey: string,
@@ -115,10 +133,26 @@ export async function discoverModels(
   const signal = init?.signal;
   const auth = { Authorization: `Bearer ${apiKey}` };
 
-  const listRes = await fetchFn(`${API_BASE}/models`, { headers: auth, signal });
-  if (!listRes.ok) return [];
-  const list = (await listRes.json()) as ModelsListResponse;
+  let listRes: Response;
+  try {
+    listRes = await fetchFn(`${API_BASE}/models`, { headers: auth, signal });
+  } catch (error) {
+    throw new DiscoveryFailedError("model list request failed", { cause: error });
+  }
+  if (!listRes.ok) throw new DiscoveryFailedError(`model list request returned HTTP ${listRes.status}`);
+  let list: ModelsListResponse;
+  try {
+    list = (await listRes.json()) as ModelsListResponse;
+  } catch (error) {
+    throw new DiscoveryFailedError("model list response was not valid JSON", { cause: error });
+  }
   const ids = (list.data ?? []).map((m) => m.id).filter((id): id is string => typeof id === "string" && id.length > 0);
+  if (ids.length === 0) {
+    // An empty catalog is indistinguishable from a failed discovery at the
+    // host boundary: both would persist an empty list over the last good
+    // snapshot. Treat it as a failure so the snapshot survives.
+    throw new DiscoveryFailedError("model list response contained no model ids");
+  }
 
   const models: Model<"openai-completions">[] = [];
   // Detail fetches are bounded by the list size; failures fall back to baseline.
@@ -156,6 +190,11 @@ export async function discoverModels(
       }
     }),
   );
+  if (models.length === 0) {
+    // The catalog was readable but yielded no tool-capable model. Persisting
+    // that would clear the last good snapshot, so it is reported as a failure.
+    throw new DiscoveryFailedError("no tool-capable model was found in the Ollama Cloud catalog");
+  }
   return models;
 }
 
@@ -168,18 +207,23 @@ async function login(interaction: AuthInteraction): Promise<ApiKeyCredential> {
   return { type: "api_key", key: key || undefined };
 }
 
-async function fetchModels(
+/**
+ * Host-invoked discovery step. Exported for testing.
+ *
+ * Errors are deliberately propagated: the host persists the returned list
+ * unconditionally, so a failed discovery must abort the refresh instead of
+ * persisting an empty catalog over the previous snapshot (see
+ * `DiscoveryFailedError`).
+ */
+export async function fetchModels(
   context: RefreshModelsContext,
 ): Promise<readonly Model<"openai-completions">[]> {
-  if (!context.allowNetwork) return [];
+  // The host never calls this without network access, and an aborted refresh
+  // returns before publishing, so these cases cannot clear anything.
+  if (!context.allowNetwork || context.signal.aborted) return [];
   const key = apiKeyFromCredential(context.credential);
-  if (!key) return [];
-  try {
-    const discovered = await discoverModels(key, { signal: context.signal });
-    return discovered;
-  } catch {
-    return []; // keep baseline on failure
-  }
+  if (!key) throw new DiscoveryFailedError("no Ollama Cloud API key resolved");
+  return discoverModels(key, { signal: context.signal });
 }
 
 export default function ollamaCloudDirect(pi: ExtensionAPI): void {
