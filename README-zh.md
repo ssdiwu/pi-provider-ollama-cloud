@@ -4,6 +4,8 @@
 
 直连 [Ollama Cloud](https://ollama.com)（`ollama.com`）的 [Pi](https://pi.dev) 自定义 provider 扩展。
 
+开发与验证基线为 Pi 1.8.0；宿主 Pi 版本由 `peerDependencies` 声明。
+
 ## 这是什么
 
 注册 `ollama-cloud` provider，不经本地 Ollama 服务，直连 Ollama 托管 API（`https://ollama.com/v1`）。通过 OpenAI 兼容的 Chat Completions 协议调用云端模型，并用 `/v1/models` + `/api/show` 动态发现支持工具调用的模型。

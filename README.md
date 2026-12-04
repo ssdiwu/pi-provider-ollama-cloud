@@ -4,6 +4,8 @@ English · [简体中文](./README-zh.md)
 
 A custom [Pi](https://pi.dev) provider extension that connects directly to [Ollama Cloud](https://ollama.com).
 
+Developed and verified against Pi 1.8.0; the host Pi range is declared in `peerDependencies`.
+
 ## What it is
 
 Registers the `ollama-cloud` provider. It does not go through a local Ollama server; it connects directly to the Ollama hosted API (`https://ollama.com/v1`). Cloud models are called through the OpenAI-compatible Chat Completions protocol, and `/v1/models` + `/api/show` dynamically discover models that support tool calls.
