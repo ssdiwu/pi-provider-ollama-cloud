@@ -4,7 +4,9 @@ This project follows the basic format of [Keep a Changelog](https://keepachangel
 
 For new releases, use headings in the format `## [x.y.z] - YYYY-MM-DD`. When an entry can be linked unambiguously to a GitHub issue, append `(#xx)`. Historical entries keep their original heading format.
 
-## [Unreleased]
+## [0.0.5] - 2026-12-04
+
+- Aligned the development and verification baseline to Pi 1.8.0; `peerDependencies` declares `"*"` per Pi's official convention, without constraining the host version.
 
 ## [0.0.4] - 2026-11-25
 
